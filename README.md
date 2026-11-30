@@ -1,6 +1,6 @@
 # OsCabaOrganiza
 
-[![Python](https://img.shields.io/badge/Python-3.14+-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 High-performance file-system organization engine for Windows. OsCabaOrganiza classifies and relocates files at scale — by extension category or creation date — with **parallel execution**, **real-time directory watching**, **archive batch extraction**, and **transactional undo**.
@@ -26,7 +26,7 @@ Built for automated housekeeping of unstructured directories, it combines a stre
 
 | Layer          | Technology                  |
 | :------------- | :-------------------------- |
-| Language       | Python >= 3.14              |
+| Language       | Python >= 3.11              |
 | Concurrency    | `concurrent.futures` (thread pool) |
 | CLI / UI       | Rich (panels, tables, live progress) |
 | File Watching  | watchdog (`Observer`)       |
@@ -85,7 +85,7 @@ OsCabaOrganiza/
 
 ### Prerequisites
 
-- Python >= 3.14
+- Python >= 3.11
 - Git
 
 ### Installation

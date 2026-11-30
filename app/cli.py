@@ -1,7 +1,6 @@
 import argparse
 import time
 from pathlib import Path
-from tkinter import Tk, filedialog
 
 from rich.markup import escape
 from rich.panel import Panel
@@ -14,6 +13,8 @@ from .utils import console, load_config, print_banner, setup_logger
 
 
 def get_directory_gui() -> Path | None:
+    from tkinter import Tk, filedialog  # imported lazily so headless runs (CI, --path) do not need tkinter
+
     root = Tk()
     root.withdraw()
     path = filedialog.askdirectory(title="Select directory to organize")
