@@ -49,8 +49,7 @@ def run_organization_with_progress(organizer: Organizer, directory: Path, mode: 
         all_files = list(organizer._get_files(directory, recursive))
         if mode == 'decompress':
             # Filter only compatible archive files
-            exts = set(organizer._get_archive_extensions())
-            total_files = sum(1 for f in all_files if f.suffix in exts or ''.join(f.suffixes) in exts)
+            total_files = sum(1 for f in all_files if organizer.is_archive(f))
         else:
             total_files = len(all_files)
     

@@ -172,39 +172,71 @@ class Organizer:
         return self.extension_lookup.get(clean_ext, self.others_folder)
 
     def _get_archive_extensions(self) -> list[str]:
-        """Returns list of extensions supported by shutil."""
-        extensions = []
-        for format_name, exts, description in shutil.get_unpack_formats():
-            extensions.extend(exts)
+        """Returns list of extensions supported by shutil (lower case, with leading dot)."""
+        extensions: list[str] = []
+        for _name, exts, _description in shutil.get_unpack_formats():
+            extensions.extend(e.lower() for e in exts)
         return extensions
 
-    def _decompress_single_file(self, file_path: Path, base_directory: Path) -> str:
-        """Decompresses a file into a folder with its name."""
-        try:
-            # Handle double extensions like .tar.gz
-            folder_name = file_path.stem
-            if file_path.suffix.lower() == '.gz' and Path(folder_name).suffix.lower() == '.tar' or file_path.suffix.lower() == '.bz2' and Path(folder_name).suffix.lower() == '.tar' or file_path.suffix.lower() == '.xz' and Path(folder_name).suffix.lower() == '.tar':
-                folder_name = Path(folder_name).stem
+    def _archive_suffix(self, file_path: Path) -> str | None:
+        """Longest supported archive suffix of the file name, matched case-insensitively."""
+        name = file_path.name.lower()
+        matches = [e for e in self._get_archive_extensions() if name.endswith(e) and len(name) > len(e)]
+        return max(matches, key=len) if matches else None
 
-            output_folder = base_directory / folder_name
-            
+    @staticmethod
+    def _archive_format(suffix: str | None) -> str | None:
+        """shutil format name for a suffix (shutil itself only matches lower-case suffixes)."""
+        for format_name, exts, _description in shutil.get_unpack_formats():
+            if suffix in [e.lower() for e in exts]:
+                return format_name
+        return None
+
+    def is_archive(self, file_path: Path) -> bool:
+        return self._archive_suffix(file_path) is not None
+
+    @staticmethod
+    def _create_unique_folder(base_directory: Path, folder_name: str) -> Path:
+        """Creates base_directory/folder_name, or folder_name_1, _2... if it already exists.
+
+        mkdir without exist_ok is atomic, so an existing folder is never reused or overwritten.
+        """
+        counter = 0
+        while True:
+            candidate = base_directory / (folder_name if counter == 0 else f"{folder_name}_{counter}")
+            try:
+                candidate.mkdir()
+            except FileExistsError:
+                counter += 1
+                continue
+            return candidate
+
+    def _decompress_single_file(self, file_path: Path, base_directory: Path) -> str:
+        """Decompresses a file into a new folder named after it (never into an existing one)."""
+        try:
+            suffix = self._archive_suffix(file_path)
+            folder_name = file_path.name[: len(file_path.name) - len(suffix)] if suffix else file_path.stem
+
             if self.dry_run:
                 msg = f"[SIMULATION] Would decompress: '{file_path.name}' to '{folder_name}/'"
                 logger.debug(msg)
                 return msg
 
-            # Create destination folder
-            output_folder.mkdir(parents=True, exist_ok=True)
-
-            # Decompress
-            shutil.unpack_archive(str(file_path), str(output_folder))
+            output_folder = self._create_unique_folder(base_directory, folder_name)
+            try:
+                shutil.unpack_archive(str(file_path), str(output_folder), format=self._archive_format(suffix))
+            except BaseException:
+                # Do not leave an empty folder behind for a corrupt archive.
+                with contextlib.suppress(OSError):
+                    output_folder.rmdir()
+                raise
 
             with self.lock:
                 self.stats["extracted"] += 1
                 self.stats["bytes"] += file_path.stat().st_size
-            
-            return f"Decompressed: {file_path.name} -> {folder_name}/"
-            
+
+            return f"Decompressed: {file_path.name} -> {output_folder.name}/"
+
         except Exception as e:  # noqa: BLE001 - per-file boundary, must not abort the whole batch
             with self.lock:
                 self.stats["errors"] += 1
@@ -393,15 +425,7 @@ class Organizer:
         """Batch decompresses files."""
         self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0}
         
-        # Identify supported extensions
-        supported_exts = set(self._get_archive_extensions())
-        
-        # Filter only supported archive files
-        all_files = list(self._get_files(directory, recursive))
-        archive_files = [f for f in all_files if ''.join(f.suffixes) in supported_exts or f.suffix in supported_exts]
-        
-        if not archive_files:
-             archive_files = [f for f in all_files if f.suffix in supported_exts]
+        archive_files = [f for f in self._get_files(directory, recursive) if self.is_archive(f)]
 
         if not archive_files:
             return

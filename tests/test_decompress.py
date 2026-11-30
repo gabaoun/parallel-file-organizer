@@ -63,5 +63,37 @@ class TestDecompression(unittest.TestCase):
         self.assertFalse((self.path / "text").exists())
         self.assertEqual(self.organizer.stats["extracted"], 0)
 
+    def test_does_not_overwrite_existing_folder(self):
+        existing = self.path / "archive"
+        existing.mkdir()
+        (existing / "file.txt").write_text("precious")
+        with zipfile.ZipFile(self.path / "archive.zip", 'w') as zf:
+            zf.writestr('file.txt', 'from-archive')
+
+        self.organizer.decompress_files(self.path)
+
+        self.assertEqual((existing / "file.txt").read_text(), "precious")
+        self.assertEqual((self.path / "archive_1" / "file.txt").read_text(), "from-archive")
+
+    def test_uppercase_archive_suffix(self):
+        with zipfile.ZipFile(self.path / "BIG.ZIP", 'w') as zf:
+            zf.writestr('a.txt', 'a')
+
+        self.organizer.decompress_files(self.path)
+
+        self.assertTrue((self.path / "BIG" / "a.txt").exists())
+
+    def test_double_extension_folder_name(self):
+        import tarfile
+        src = self.path / "payload.txt"
+        src.write_text("x")
+        with tarfile.open(self.path / "data.v1.tar.gz", "w:gz") as tf:
+            tf.add(src, arcname="payload.txt")
+        src.unlink()
+
+        self.organizer.decompress_files(self.path)
+
+        self.assertTrue((self.path / "data.v1" / "payload.txt").exists())
+
 if __name__ == '__main__':
     unittest.main()
