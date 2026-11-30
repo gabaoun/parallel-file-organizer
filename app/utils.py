@@ -5,6 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from rich.console import Console
+from rich.panel import Panel
+
+from . import __version__
 
 # Instância global do Console do Rich para UI avançada
 console = Console()
@@ -102,8 +105,6 @@ def load_config(config_name: str = "config.json") -> dict[str, Any]:
         console.print(f"[red]Error reading {config_name}: {e}[/red]")
         return default_config
 
-from rich.panel import Panel
-
 
 def print_banner():
     """Prints styled ASCII art banner."""
@@ -112,7 +113,7 @@ def print_banner():
   / __ \___  / __/__ __| |_  ___     
  / /_/ (_-< / _// _ `/ _ \/ _ `/     
  \____/___/_\__/\_,_/_.__/\_,_/      
-      Organiza v0.1.0 - Professional
+      Organiza v{version}
     """
-    console.print(Panel(banner_text, style="cyan", expand=False))
-    console.print("[bold green]Welcome to the Supreme File Organizer![/bold green]", justify="left")
+    console.print(Panel(banner_text.replace("{version}", __version__), style="cyan", expand=False))
+    console.print("[bold green]Welcome to OsCabaOrganiza![/bold green]", justify="left")

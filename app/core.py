@@ -7,7 +7,7 @@ import time
 import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 
@@ -47,9 +47,9 @@ class UndoManager:
             with open(self.history_file, encoding='utf-8') as f:
                 data = json.load(f)
             if not isinstance(data, list):
-                raise ValueError("journal root is not a list")
+                raise TypeError("journal root is not a list")
             self.history = data
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, TypeError) as e:
             # Never silently discard a log we cannot read: keep a copy and warn loudly.
             backup = self.history_file.with_name(self.history_file.name + ".corrupt")
             with contextlib.suppress(OSError):
@@ -66,7 +66,7 @@ class UndoManager:
                 "action": "move",
                 "src": src,
                 "dst": dst,
-                "timestamp": datetime.now(timezone.utc).isoformat()
+                "timestamp": datetime.now(UTC).isoformat()
             })
             self._save_history()
 
@@ -413,7 +413,7 @@ class Organizer:
         with ThreadPoolExecutor() as executor:
             futures = []
             for file_path in files:
-                created_at = datetime.fromtimestamp(file_path.stat().st_ctime)  # noqa: DTZ006 - intentionally local time, folders are named by the user's local calendar date
+                created_at = datetime.fromtimestamp(file_path.stat().st_ctime)
                 folder = created_at.strftime('%d-%m-%Y')
                 futures.append(executor.submit(self._move_single_file, file_path, folder, directory))
             

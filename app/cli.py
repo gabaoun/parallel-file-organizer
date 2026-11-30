@@ -3,6 +3,7 @@ import time
 from pathlib import Path
 from tkinter import Tk, filedialog
 
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 from rich.prompt import Confirm, Prompt
@@ -40,6 +41,15 @@ def show_report(organizer: Organizer, duration: float):
     table.add_row("Time Elapsed", f"{duration:.2f}s")
     
     console.print(table)
+
+    if organizer.error_messages:
+        max_shown = 10
+        console.print("[bold red]Errors:[/bold red]")
+        for message in organizer.error_messages[:max_shown]:
+            console.print(f"  [red]- {escape(message)}[/red]")
+        hidden = len(organizer.error_messages) - max_shown
+        if hidden > 0:
+            console.print(f"  [red]... and {hidden} more[/red]")
 
 def run_organization_with_progress(organizer: Organizer, directory: Path, mode: str, recursive: bool, remove_empty: bool):
     """Executes organization with progress bar."""
@@ -83,20 +93,29 @@ def run_organization_with_progress(organizer: Organizer, directory: Path, mode: 
     end_time = time.time()
     show_report(organizer, end_time - start_time)
 
-def main():
-    parser = argparse.ArgumentParser(description="OsCabaOrganiza - Professional Organizer")
-    parser.add_argument("--path", type=str, help="Directory path")
-    args = parser.parse_args()
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="OsCabaOrganiza - file organizer")
+    parser.add_argument("--path", type=str, help="Directory to organize by extension (one-shot mode)")
+    parser.add_argument("--dry-run", action="store_true", help="Only show what would be done, change nothing")
+    return parser
+
+def main(argv: list[str] | None = None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.path is not None and not Path(args.path).is_dir():
+        parser.error(f"--path is not an existing directory: {args.path}")
+    if args.dry_run and args.path is None:
+        parser.error("--dry-run requires --path (the interactive menu asks for it itself)")
     
     # Setup
     setup_logger(verbose=False)
     config = load_config()
-    organizer = Organizer(config)
-    
-    if args.path:
+    organizer = Organizer(config, dry_run=args.dry_run)
+
+    if args.path is not None:
         # Simple CLI mode
-        target = Path(args.path)
-        organizer.organize_by_extension(target)
+        run_organization_with_progress(organizer, Path(args.path), 'ext', recursive=False, remove_empty=False)
         return
 
     # Rich Interactive Mode
@@ -147,15 +166,16 @@ def main():
             organizer.start_sentinel(target_dir)
             console.print("[yellow]Sentinel stopped.[/yellow]")
             
-        elif choice == '5':
-            if Confirm.ask("Undo last organization in this folder?"):
-                with console.status("[bold red]Reverting changes..."):
-                    results = organizer.undo_operation(target_dir)
-                
-                if not results:
-                    console.print("[yellow]Nothing to undo or history not found.[/yellow]")
-                else:
-                    console.print(f"[green]Reverted {len(results)} files.[/green]")
+        elif choice == '5' and Confirm.ask("Undo last organization in this folder?"):
+            with console.status("[bold red]Reverting changes..."):
+                results = organizer.undo_operation(target_dir)
+
+            if not results:
+                console.print("[yellow]Nothing to undo or history not found.[/yellow]")
+            else:
+                console.print(f"[green]Undo finished ({len(results)} entries):[/green]")
+                for line in results:
+                    console.print(f"  {escape(line)}")
 
 if __name__ == "__main__":
     main()
