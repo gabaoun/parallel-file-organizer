@@ -30,12 +30,15 @@ class UndoManager:
     to a temporary file and swapped in with os.replace, so a crash mid-write cannot leave
     a truncated log behind.
     """
-    def __init__(self, history_file: Path):
+    def __init__(self, history_file: Path, new_session: bool = False):
+        """With new_session=True the previous journal is ignored and replaced on the first
+        recorded move, so the journal only ever describes the most recent run."""
         self.history_file = history_file
         self.history: list[dict] = []
         self.load_error: str | None = None
         self._lock = Lock()
-        self._load_history()
+        if not new_session:
+            self._load_history()
 
     def _load_history(self):
         if not self.history_file.exists():
@@ -81,7 +84,7 @@ class UndoManager:
             warnings.warn(f"Could not save undo history: {e}", stacklevel=2)
 
     def undo_last_session(self) -> list[str]:
-        """Undoes registered operations and clears history."""
+        """Undoes the moves of the most recent run (best effort) and clears the journal."""
         results = []
         # Process from last to first (LIFO)
         for entry in reversed(self.history):
@@ -324,7 +327,7 @@ class Organizer:
                     yield Path(root) / name
 
     def organize_by_extension(self, directory: Path, recursive: bool = False, remove_empty: bool = False, progress_callback: Callable | None = None) -> None:
-        self.undo_manager = UndoManager(directory / "undo_log.json")
+        self.undo_manager = UndoManager(directory / "undo_log.json", new_session=True)
         self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0} # Reset stats
         
         files = list(self._get_files(directory, recursive))
@@ -355,7 +358,7 @@ class Organizer:
             self._remove_empty_folders(directory)
 
     def organize_by_date(self, directory: Path, recursive: bool = False, remove_empty: bool = False, progress_callback: Callable | None = None) -> None:
-        self.undo_manager = UndoManager(directory / "undo_log.json")
+        self.undo_manager = UndoManager(directory / "undo_log.json", new_session=True)
         self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0}
 
         files = list(self._get_files(directory, recursive))
@@ -439,7 +442,7 @@ class Organizer:
             logger.error("'watchdog' library not installed.")
             return
 
-        self.undo_manager = UndoManager(directory / "undo_log.json")
+        self.undo_manager = UndoManager(directory / "undo_log.json", new_session=True)
         event_handler = SentinelHandler(self, directory)
         observer = Observer()
         observer.schedule(event_handler, str(directory), recursive=False)
@@ -459,4 +462,6 @@ class Organizer:
     def undo_operation(self, directory: Path) -> list[str]:
         """Wrapper for undo manager."""
         mgr = UndoManager(directory / "undo_log.json")
+        if mgr.load_error:
+            return [f"ERROR: {mgr.load_error}"]
         return mgr.undo_last_session()

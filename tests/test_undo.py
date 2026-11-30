@@ -6,7 +6,7 @@ import unittest
 import warnings
 from pathlib import Path
 
-from app.core import UndoManager
+from app.core import Organizer, UndoManager
 
 
 class TestUndoManager(unittest.TestCase):
@@ -45,6 +45,46 @@ class TestUndoManager(unittest.TestCase):
         self.assertTrue(any("unreadable" in str(w.message) for w in caught))
         backup = self.log.with_name("undo_log.json.corrupt")
         self.assertEqual(backup.read_text(encoding="utf-8"), "{not json")
+
+    def test_undo_reverts_only_the_last_run(self):
+        root = Path(self.test_dir)
+        organizer = Organizer({"extensions": {"Images": ["jpg"]}, "others_folder": "Others"})
+
+        (root / "first.jpg").write_text("1")
+        organizer.organize_by_extension(root)
+        (root / "second.jpg").write_text("2")
+        organizer.organize_by_extension(root)
+
+        results = organizer.undo_operation(root)
+
+        self.assertEqual(len(results), 1)
+        self.assertTrue((root / "second.jpg").exists())
+        self.assertTrue((root / "Images" / "first.jpg").exists())
+        self.assertFalse((root / "undo_log.json").exists())
+
+    def test_dry_run_keeps_previous_journal(self):
+        root = Path(self.test_dir)
+        organizer = Organizer({"extensions": {"Images": ["jpg"]}, "others_folder": "Others"})
+        (root / "a.jpg").write_text("a")
+        organizer.organize_by_extension(root)
+
+        (root / "b.jpg").write_text("b")
+        organizer.dry_run = True
+        organizer.organize_by_extension(root)
+        organizer.dry_run = False
+
+        self.assertEqual(len(organizer.undo_operation(root)), 1)
+        self.assertTrue((root / "a.jpg").exists())
+
+    def test_undo_with_corrupt_journal_reports_error(self):
+        root = Path(self.test_dir)
+        (root / "undo_log.json").write_text("garbage", encoding="utf-8")
+        organizer = Organizer({"extensions": {}, "others_folder": "Others"})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            results = organizer.undo_operation(root)
+        self.assertEqual(len(results), 1)
+        self.assertIn("unreadable", results[0])
 
 
 if __name__ == '__main__':
