@@ -126,6 +126,30 @@ class TestOrganizer(unittest.TestCase):
         self.assertEqual(contents, {f"content-{i}" for i in range(count)})
         self.assertEqual(self.organizer.stats["errors"], 0)
 
+    def test_recursive_skips_hidden_dirs_and_output_folders(self):
+        """Recursive mode must not touch .git, node_modules or already organized folders."""
+        git_file = self.path / ".git" / "objects" / "pic.jpg"
+        git_file.parent.mkdir(parents=True)
+        git_file.touch()
+        node_file = self.path / "node_modules" / "pkg" / "logo.png"
+        node_file.parent.mkdir(parents=True)
+        node_file.touch()
+        done = self.path / "Images" / "already.jpg"
+        done.parent.mkdir()
+        done.touch()
+        main_py = self.path / "main.py"
+        main_py.touch()
+
+        self.organizer.organize_by_extension(self.path, recursive=True)
+
+        self.assertTrue(git_file.exists())
+        self.assertTrue(node_file.exists())
+        self.assertTrue(done.exists())
+        self.assertFalse(list((self.path / "Images").glob("already_*")))
+        # main.py is no longer special-cased: it is organized like any other file
+        self.assertFalse(main_py.exists())
+        self.assertTrue((self.path / "Others" / "main.py").exists())
+
     @patch('app.core.check_esc_pressed', return_value=True)
     @patch('app.core.flush_input')
     @patch('app.core.logger')

@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import re
 import shutil
 import time
 import warnings
@@ -290,11 +291,37 @@ class Organizer:
         if "Success" in res:
             logger.info(f"[Sentinel] {res}")
 
+    # Directories that are never descended into when recursing (besides hidden ones).
+    SKIP_DIR_NAMES = frozenset({"node_modules", "__pycache__"})
+    _DATE_FOLDER_RE = re.compile(r"^\d{2}-\d{2}-\d{4}$")
+
+    def _is_output_folder(self, name: str) -> bool:
+        """True for the folders this tool creates at the root (categories, Others, date folders)."""
+        return (
+            name == self.others_folder
+            or name in self.config.get("extensions", {})
+            or bool(self._DATE_FOLDER_RE.match(name))
+        )
+
     def _get_files(self, directory: Path, recursive: bool):
-        iterator = directory.rglob('*') if recursive else directory.iterdir()
-        for f in iterator:
-            if f.is_file() and f.name != "main.py" and f.name != "undo_log.json":
-                yield f
+        if not recursive:
+            for f in sorted(directory.iterdir()):
+                if f.is_file() and f.name != "undo_log.json":
+                    yield f
+            return
+
+        for root, dirs, files in os.walk(directory):
+            is_root = Path(root) == directory
+            # Prune in place: hidden dirs (.git, ...), known heavy dirs and our own output folders.
+            dirs[:] = sorted(
+                d for d in dirs
+                if not d.startswith(".")
+                and d not in self.SKIP_DIR_NAMES
+                and not (is_root and self._is_output_folder(d))
+            )
+            for name in sorted(files):
+                if name != "undo_log.json":
+                    yield Path(root) / name
 
     def organize_by_extension(self, directory: Path, recursive: bool = False, remove_empty: bool = False, progress_callback: Callable | None = None) -> None:
         self.undo_manager = UndoManager(directory / "undo_log.json")
