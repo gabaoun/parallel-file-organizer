@@ -16,3 +16,7 @@ dist/
 
 # Projeto
 undo_log.json
+
+# Virtualenv
+.venv/
+
