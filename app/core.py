@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import time
+import warnings
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -22,37 +23,61 @@ except ImportError:
     HAS_WATCHDOG = False
 
 class UndoManager:
-    """Manages operation history to allow undo."""
+    """Best-effort journal of file moves, used to undo the last run.
+
+    Thread-safe: appends and saves are serialized by a lock, and the journal is written
+    to a temporary file and swapped in with os.replace, so a crash mid-write cannot leave
+    a truncated log behind.
+    """
     def __init__(self, history_file: Path):
         self.history_file = history_file
         self.history: list[dict] = []
+        self.load_error: str | None = None
+        self._lock = Lock()
         self._load_history()
 
     def _load_history(self):
-        if self.history_file.exists():
-            try:
-                with open(self.history_file, 'r', encoding='utf-8') as f:
-                    self.history = json.load(f)
-            except (OSError, json.JSONDecodeError) as e:
-                logger.warning(f"Could not load undo/redo history, starting fresh: {e}")
-                self.history = []
+        if not self.history_file.exists():
+            return
+        try:
+            with open(self.history_file, encoding='utf-8') as f:
+                data = json.load(f)
+            if not isinstance(data, list):
+                raise ValueError("journal root is not a list")
+            self.history = data
+        except (OSError, ValueError) as e:
+            # Never silently discard a log we cannot read: keep a copy and warn loudly.
+            backup = self.history_file.with_name(self.history_file.name + ".corrupt")
+            with contextlib.suppress(OSError):
+                os.replace(self.history_file, backup)
+            self.load_error = f"Undo journal {self.history_file} is unreadable ({e}); saved as {backup.name}, history is empty."
+            logger.warning(self.load_error)
+            warnings.warn(self.load_error, stacklevel=2)
+            self.history = []
 
     def register_move(self, src: str, dst: str):
         """Registers a file move."""
-        self.history.append({
-            "action": "move",
-            "src": src,
-            "dst": dst,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        })
-        self._save_history()
+        with self._lock:
+            self.history.append({
+                "action": "move",
+                "src": src,
+                "dst": dst,
+                "timestamp": datetime.now(timezone.utc).isoformat()
+            })
+            self._save_history()
 
     def _save_history(self):
+        """Writes the journal atomically. Callers must hold self._lock."""
+        tmp = self.history_file.with_name(self.history_file.name + ".tmp")
         try:
-            with open(self.history_file, 'w', encoding='utf-8') as f:
+            with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(self.history, f, indent=2)
+            os.replace(tmp, self.history_file)
         except OSError as e:
-            logger.warning(f"Could not save undo/redo history: {e}")
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            logger.warning(f"Could not save undo history: {e}")
+            warnings.warn(f"Could not save undo history: {e}", stacklevel=2)
 
     def undo_last_session(self) -> list[str]:
         """Undoes registered operations and clears history."""
