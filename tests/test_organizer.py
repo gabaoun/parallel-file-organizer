@@ -150,6 +150,44 @@ class TestOrganizer(unittest.TestCase):
         self.assertFalse(main_py.exists())
         self.assertTrue((self.path / "Others" / "main.py").exists())
 
+    def test_remove_empty_only_touches_parents_of_moved_files(self):
+        """Pre-existing empty folders must survive remove_empty."""
+        untouched = self.path / "keep_me_empty"
+        untouched.mkdir()
+        emptied = self.path / "a" / "b"
+        emptied.mkdir(parents=True)
+        (emptied / "img.jpg").touch()
+
+        self.organizer.organize_by_extension(self.path, recursive=True, remove_empty=True)
+
+        self.assertTrue(untouched.exists())
+        self.assertFalse(emptied.exists())
+        self.assertFalse((self.path / "a").exists())
+        self.assertTrue(self.path.exists())
+
+    def test_remove_empty_keeps_parent_with_other_content(self):
+        parent = self.path / "mixed"
+        parent.mkdir()
+        (parent / "img.jpg").touch()
+        (parent / ".hidden").touch()
+
+        self.organizer.organize_by_extension(self.path, recursive=True, remove_empty=True)
+
+        self.assertTrue(parent.exists())
+
+    def test_errors_are_collected_with_file_names(self):
+        (self.path / "broken.jpg").touch()
+        with patch.object(Organizer, "_replace_file", side_effect=OSError("disk on fire")):
+            self.organizer.organize_by_extension(self.path)
+
+        self.assertEqual(self.organizer.stats["errors"], 1)
+        self.assertEqual(len(self.organizer.error_messages), 1)
+        self.assertIn("broken.jpg", self.organizer.error_messages[0])
+        self.assertIn("disk on fire", self.organizer.error_messages[0])
+        # failed move must not leave a placeholder behind, and the source stays put
+        self.assertTrue((self.path / "broken.jpg").exists())
+        self.assertFalse((self.path / "Images" / "broken.jpg").exists())
+
     @patch('app.core.check_esc_pressed', return_value=True)
     @patch('app.core.flush_input')
     @patch('app.core.logger')

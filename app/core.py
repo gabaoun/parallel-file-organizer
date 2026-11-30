@@ -165,6 +165,18 @@ class Organizer:
         
         # Statistics for report
         self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0}
+        self.error_messages: list[str] = []
+        self._source_dirs: set[Path] = set()
+
+    def _reset_run(self) -> None:
+        self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0}
+        self.error_messages = []
+        self._source_dirs = set()
+
+    def _record_error(self, message: str) -> None:
+        with self.lock:
+            self.stats["errors"] += 1
+            self.error_messages.append(message)
 
     def _find_folder(self, extension: str) -> str:
         # Normalize incoming extension
@@ -238,9 +250,9 @@ class Organizer:
             return f"Decompressed: {file_path.name} -> {output_folder.name}/"
 
         except Exception as e:  # noqa: BLE001 - per-file boundary, must not abort the whole batch
-            with self.lock:
-                self.stats["errors"] += 1
-            return f"ERROR decompressing {file_path.name}: {e!s}"
+            message = f"{file_path.name}: could not decompress ({e!s})"
+            self._record_error(message)
+            return f"ERROR decompressing {message}"
 
     @staticmethod
     def _reserve_destination(target_folder: Path, name: str) -> Path:
@@ -308,13 +320,14 @@ class Organizer:
             with self.lock:
                 self.stats["moved"] += 1
                 self.stats["bytes"] += file_size
+                self._source_dirs.add(file_path.parent)
                 
             return f"Success: {file_path.name}"
             
         except Exception as e:  # noqa: BLE001 - per-file boundary, must not abort the whole batch
-            with self.lock:
-                self.stats["errors"] += 1
-            return f"ERROR: {e!s}"
+            message = f"{file_path.name}: could not move ({e!s})"
+            self._record_error(message)
+            return f"ERROR: {message}"
 
     def process_single_file_event(self, file_path: Path, base_directory: Path):
         """Processes a single file (used by Sentinel)."""
@@ -360,7 +373,7 @@ class Organizer:
 
     def organize_by_extension(self, directory: Path, recursive: bool = False, remove_empty: bool = False, progress_callback: Callable | None = None) -> None:
         self.undo_manager = UndoManager(directory / "undo_log.json", new_session=True)
-        self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0} # Reset stats
+        self._reset_run()
         
         files = list(self._get_files(directory, recursive))
         if not files:
@@ -391,7 +404,7 @@ class Organizer:
 
     def organize_by_date(self, directory: Path, recursive: bool = False, remove_empty: bool = False, progress_callback: Callable | None = None) -> None:
         self.undo_manager = UndoManager(directory / "undo_log.json", new_session=True)
-        self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0}
+        self._reset_run()
 
         files = list(self._get_files(directory, recursive))
         if not files:
@@ -423,7 +436,7 @@ class Organizer:
 
     def decompress_files(self, directory: Path, recursive: bool = False, progress_callback: Callable | None = None) -> None:
         """Batch decompresses files."""
-        self.stats = {"moved": 0, "errors": 0, "bytes": 0, "extracted": 0}
+        self._reset_run()
         
         archive_files = [f for f in self._get_files(directory, recursive) if self.is_archive(f)]
 
@@ -450,15 +463,19 @@ class Organizer:
                     progress_callback()
 
     def _remove_empty_folders(self, directory: Path):
+        """Removes folders emptied by this run: the source folders of moved files (and their
+        now-empty parents), never the root and never folders this run did not touch."""
         if self.dry_run:
             return
-        for root, dirs, files in os.walk(directory, topdown=False):
-            for name in dirs:
-                path = Path(root) / name
+        root = directory.resolve()
+        for source_dir in sorted(self._source_dirs, key=lambda p: len(p.parts), reverse=True):
+            current = source_dir.resolve()
+            while current != root and root in current.parents:
                 try:
-                    path.rmdir()
+                    current.rmdir()
                 except OSError:
-                    pass
+                    break  # not empty (or gone): stop climbing
+                current = current.parent
 
     def start_sentinel(self, directory: Path):
         """Starts continuous monitoring mode."""
