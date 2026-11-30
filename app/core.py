@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import shutil
@@ -180,6 +181,37 @@ class Organizer:
                 self.stats["errors"] += 1
             return f"ERROR decompressing {file_path.name}: {e!s}"
 
+    @staticmethod
+    def _reserve_destination(target_folder: Path, name: str) -> Path:
+        """Atomically claims a free file name in target_folder.
+
+        The name is reserved by creating an empty placeholder with O_CREAT | O_EXCL, which
+        the OS guarantees to succeed for exactly one caller, so concurrent workers (or other
+        processes) can never pick the same destination. The caller must overwrite the
+        placeholder (os.replace) or remove it.
+        """
+        stem, suffix = Path(name).stem, Path(name).suffix
+        counter = 0
+        while True:
+            candidate = target_folder / (name if counter == 0 else f"{stem}_{counter}{suffix}")
+            try:
+                fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                counter += 1
+                continue
+            os.close(fd)
+            return candidate
+
+    @staticmethod
+    def _replace_file(src: str, dst: str) -> None:
+        """Moves src over the reserved placeholder dst (atomic on the same filesystem)."""
+        try:
+            os.replace(src, dst)
+        except OSError:
+            # Cross-device move: copy then delete the source.
+            shutil.copy2(src, dst)
+            os.unlink(src)
+
     def _move_single_file(self, file_path: Path, folder_name: str, base_directory: Path) -> str:
         """Moves file, updates stats and registers undo."""
         if file_path.name.startswith('.') or file_path.name == "undo_log.json":
@@ -196,19 +228,18 @@ class Organizer:
 
             target_folder.mkdir(parents=True, exist_ok=True)
 
-            with self.lock:
-                destination_path = target_folder / file_path.name
-                counter = 1
-                while destination_path.exists():
-                    destination_path = target_folder / f"{file_path.stem}_{counter}{file_path.suffix}"
-                    counter += 1
-            
-            # Execute Move
             src_str = str(file_path.resolve())
+            destination_path = self._reserve_destination(target_folder, file_path.name)
             dst_str = str(destination_path.resolve())
-            
-            shutil.move(src_str, dst_str)
-            
+
+            try:
+                self._replace_file(src_str, dst_str)
+            except BaseException:
+                # Give the reserved name back so a failed move leaves no stray empty file.
+                with contextlib.suppress(OSError):
+                    destination_path.unlink()
+                raise
+
             # Register Undo and Stats
             if self.undo_manager:
                 self.undo_manager.register_move(src_str, dst_str)

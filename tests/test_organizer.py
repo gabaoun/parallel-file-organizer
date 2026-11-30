@@ -101,6 +101,31 @@ class TestOrganizer(unittest.TestCase):
         # Original folder deleted
         self.assertFalse(subfolder.exists())
 
+    def test_concurrent_same_name_collision_loses_nothing(self):
+        """Two (or more) source folders with the same file name must not overwrite each other."""
+        import time
+
+        count = 12
+        for i in range(count):
+            folder = self.path / f"src_{i}"
+            folder.mkdir()
+            (folder / "x.jpg").write_text(f"content-{i}")
+
+        original = Organizer._replace_file
+
+        def slow_replace(src, dst):
+            time.sleep(0.02)  # widen the window between choosing a name and moving
+            original(src, dst)
+
+        with patch.object(Organizer, "_replace_file", staticmethod(slow_replace)):
+            self.organizer.organize_by_extension(self.path, recursive=True)
+
+        moved = list((self.path / "Images").iterdir())
+        self.assertEqual(len(moved), count)
+        contents = {f.read_text() for f in moved}
+        self.assertEqual(contents, {f"content-{i}" for i in range(count)})
+        self.assertEqual(self.organizer.stats["errors"], 0)
+
     @patch('app.core.check_esc_pressed', return_value=True)
     @patch('app.core.flush_input')
     @patch('app.core.logger')
