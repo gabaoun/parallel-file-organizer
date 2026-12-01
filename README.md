@@ -1,4 +1,4 @@
-# OsCabaOrganiza
+# parallel-file-organizer
 
 [![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -68,7 +68,7 @@ It offers an interactive console menu and a one-shot mode (`--path`, optionally 
 ### Project Structure
 
 ```text
-OsCabaOrganiza/
+parallel-file-organizer/
 ├── main.py                # Entry point
 ├── config.json            # Extension classification rules
 ├── app/
@@ -91,8 +91,8 @@ OsCabaOrganiza/
 ### Installation
 
 ```bash
-git clone https://github.com/gabaoun/OsCabaOrganiza.git
-cd OsCabaOrganiza
+git clone https://github.com/gabaoun/parallel-file-organizer.git
+cd parallel-file-organizer
 
 python -m venv .venv
 # Windows
@@ -133,7 +133,7 @@ python -m PyInstaller --onefile --name OsCabaOrganiza main.py
 ./dist/OsCabaOrganiza.exe
 ```
 
-Prebuilt binaries are published on the [releases page](https://github.com/gabaoun/OsCabaOrganiza/releases).
+Prebuilt binaries are published on the [releases page](https://github.com/gabaoun/parallel-file-organizer/releases).
 
 ---
 
